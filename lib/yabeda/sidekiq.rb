@@ -23,8 +23,7 @@ module Yabeda
       counter :jobs_enqueued_total, tags: %i[queue worker], comment: "A counter of the total number of jobs sidekiq enqueued."
       counter :jobs_rerouted_total, tags: %i[from_queue to_queue worker], comment: "A counter of the total number of rerouted jobs sidekiq enqueued."
 
-      declare_process_metrics = config.declare_process_metrics
-      if declare_process_metrics # defaults to +::Sidekiq.server?+
+      if config.declare_process_metrics # defaults to +::Sidekiq.server?+
         failed_total_tags = config.label_for_error_class_on_sidekiq_jobs_failed ? %i[queue worker error] : %i[queue worker]
 
         counter   :jobs_executed_total,  tags: %i[queue worker], comment: "A counter of the total number of jobs sidekiq executed."
@@ -69,7 +68,7 @@ module Yabeda
         if ::Sidekiq.server?
           Yabeda::Sidekiq.track_max_job_runtime
 
-          if declare_process_metrics
+          if config.declare_process_metrics
             queue_label = Yabeda::Sidekiq.process_queue_names.sort.join(",")
             sidekiq_process_threads.set({ queues: queue_label }, Yabeda::Sidekiq.process_concurrency)
           end
