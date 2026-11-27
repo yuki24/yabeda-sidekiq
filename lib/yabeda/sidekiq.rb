@@ -23,7 +23,8 @@ module Yabeda
       counter :jobs_enqueued_total, tags: %i[queue worker], comment: "A counter of the total number of jobs sidekiq enqueued."
       counter :jobs_rerouted_total, tags: %i[from_queue to_queue worker], comment: "A counter of the total number of rerouted jobs sidekiq enqueued."
 
-      if config.declare_process_metrics # defaults to +::Sidekiq.server?+
+      declare_process_metrics = config.declare_process_metrics
+      if declare_process_metrics # defaults to +::Sidekiq.server?+
         failed_total_tags = config.label_for_error_class_on_sidekiq_jobs_failed ? %i[queue worker error] : %i[queue worker]
 
         counter   :jobs_executed_total,  tags: %i[queue worker], comment: "A counter of the total number of jobs sidekiq executed."
@@ -32,6 +33,9 @@ module Yabeda
 
         gauge     :running_job_runtime,  tags: %i[queue worker], aggregation: :max, unit: :seconds,
                                          comment: "How long currently running jobs are running (useful for detection of hung jobs)"
+
+        gauge     :process_threads,      tags: %i[queues], aggregation: :most_recent,
+                                         comment: "Configured thread count (concurrency) of the current Sidekiq worker process."
 
         histogram :job_latency, comment: "The job latency, the difference in seconds between enqueued and running time",
                                 unit: :seconds, per: :job,
@@ -59,12 +63,17 @@ module Yabeda
         gauge     :active_processes,     tags: [],                   aggregation: :most_recent, comment: "The number of active Sidekiq worker processes."
         gauge     :queue_latency,        tags: %i[queue],            aggregation: :most_recent,
                                          comment: "The queue latency, the difference in seconds since the oldest job in the queue was enqueued"
-        gauge     :process_threads,      tags: %i[hostname pid queues], aggregation: :most_recent,
-                                         comment: "Configured thread count (concurrency) of each Sidekiq worker process, by hostname, pid, and queues."
       end
 
       collect do
-        Yabeda::Sidekiq.track_max_job_runtime if ::Sidekiq.server?
+        if ::Sidekiq.server?
+          Yabeda::Sidekiq.track_max_job_runtime
+
+          if declare_process_metrics
+            queue_label = Yabeda::Sidekiq.process_queue_names.sort.join(",")
+            sidekiq_process_threads.set({ queues: queue_label }, Yabeda::Sidekiq.process_concurrency)
+          end
+        end
 
         next unless config.collect_cluster_metrics
 
@@ -78,20 +87,6 @@ module Yabeda
         end
         sidekiq_active_workers_count.set({}, stats.workers_size)
         sidekiq_active_processes.set({}, stats.processes_size)
-
-        ::Sidekiq::ProcessSet.new.each do |process|
-          sidekiq_process_threads.set(
-            {
-              hostname: process["hostname"],
-              pid: process["pid"],
-              # Read the +queues+ attribute rather than calling +process.queues+: the latter is
-              # not defined on Sidekiq < 6.2.2, while this attribute is present in the heartbeat info
-              # on every supported version (capsules-derived and de-duplicated since Sidekiq 8.0.8).
-              queues: Array(process["queues"]).sort.join(","),
-            },
-            process["concurrency"],
-          )
-        end
 
         queues = process_queues ? process_queues.map { |name| ::Sidekiq::Queue.new(name) } : ::Sidekiq::Queue.all
         queues.each do |queue|
@@ -183,6 +178,16 @@ module Yabeda
             ::Sidekiq.options[:queues]
           end
         queues.uniq # weighted queues are listed multiple times
+      end
+
+      def process_concurrency
+        if ::Sidekiq.respond_to?(:default_configuration) # Sidekiq 7+
+          ::Sidekiq.default_configuration.total_concurrency
+        elsif ::Sidekiq.respond_to?(:[]) # Sidekiq 6.5+
+          ::Sidekiq[:concurrency]
+        else # Sidekiq 5.x – 6.4
+          ::Sidekiq.options[:concurrency]
+        end
       end
     end
 

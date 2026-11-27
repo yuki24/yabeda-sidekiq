@@ -9,9 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
-- `sidekiq_process_threads` gauge reporting the configured thread count (concurrency) of each Sidekiq worker process.
-
-  Unlike `sidekiq_active_workers_count` (which reports a single cluster-wide total of busy threads), this metric is segmented per process via `hostname`, `pid`, and a comma-joined `queues` label listing the queues the process pulls jobs from.
+- `sidekiq_process_threads` gauge reporting the current Sidekiq worker's configured thread count (concurrency), labeled by its comma-separated list of queues.
 
 ## 0.13.0 - 2026-11-19
 
